@@ -70,8 +70,7 @@ class PopNowModel {
       modality: json['modality'] as String?,
       provider: json['provider'] as String?,
       description: json['description'] as String?,
-      pricing:
-          pricingRaw is Map ? Map<String, Object?>.from(pricingRaw) : null,
+      pricing: pricingRaw is Map ? Map<String, Object?>.from(pricingRaw) : null,
       raw: Map<String, Object?>.unmodifiable(json),
     );
   }
@@ -330,10 +329,9 @@ class ChatMessage {
   final String content;
 
   /// Serializes this message to JSON.
-  Map<String, Object?> toJson() => <String, Object?>{
-        'role': role,
-        'content': content,
-      };
+  Map<String, Object?> toJson() {
+    return <String, Object?>{'role': role, 'content': content};
+  }
 }
 
 /// Single choice in a [ChatCompletion] response.
