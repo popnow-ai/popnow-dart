@@ -1,0 +1,23 @@
+name: popnow
+description: Official Dart client for the PopNow API. Generate AI video, images, music, speech, and chat with direct USD billing.
+version: 0.1.0
+homepage: https://popnow.ai
+repository: https://github.com/popnow-ai/popnow-dart
+issue_tracker: https://github.com/popnow-ai/popnow-dart/issues
+documentation: https://popnow.ai/docs
+topics:
+  - ai
+  - video
+  - image-generation
+  - sdk
+  - popnow
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  http: ^1.2.0
+
+dev_dependencies:
+  lints: ^4.0.0
+  test: ^1.25.0
