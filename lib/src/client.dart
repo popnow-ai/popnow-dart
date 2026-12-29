@@ -16,12 +16,12 @@ class PopNowClient {
     String baseUrl = 'https://api.popnow.ai',
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 60),
-  })  : _apiKey = apiKey,
-        _baseUrl = _stripTrailingSlash(baseUrl),
+  })  : _apiKey = _validateKey(apiKey),
+        _baseUrl = _normalizeBaseUrl(baseUrl),
         _httpClient = httpClient ?? http.Client(),
         _ownsClient = httpClient == null {
-    if (apiKey.trim().isEmpty) {
-      throw ArgumentError.value(apiKey, 'apiKey', 'must not be empty');
+    if (timeout <= Duration.zero) {
+      throw ArgumentError('timeout must be positive');
     }
   }
 
@@ -146,19 +146,22 @@ class PopNowClient {
     Duration timeout = const Duration(minutes: 10),
   }) async {
     final stopwatch = Stopwatch()..start();
+    final safeTaskId = _redact(taskId);
+    var lastState = 'unknown';
+    Never timedOut() => throw PopNowTimeoutException(
+          'Timed out waiting for task $safeTaskId (last state: $lastState)',
+          taskId: safeTaskId,
+        );
     while (true) {
-      final record = await getTask(taskId);
+      final budget = timeout - stopwatch.elapsed;
+      if (budget <= Duration.zero) timedOut();
+      final record = await getTask(taskId).timeout(budget, onTimeout: timedOut);
       if (record.state.isTerminal) {
         return record;
       }
+      lastState = record.state.value;
       final remaining = timeout - stopwatch.elapsed;
-      if (remaining <= Duration.zero) {
-        throw PopNowTimeoutException(
-          'Timed out waiting for task $taskId '
-          '(last state: ${record.state.value})',
-          taskId: taskId,
-        );
-      }
+      if (remaining <= Duration.zero) timedOut();
       final delay = pollInterval < remaining ? pollInterval : remaining;
       await Future<void>.delayed(delay);
     }
@@ -305,10 +308,13 @@ class PopNowClient {
     final envelope = Map<String, Object?>.from(decoded);
     final codeRaw = envelope['code'];
     final code = codeRaw is num ? codeRaw.toInt() : null;
-    final requestId = envelope['request_id'] as String?;
     if (code != null && code != 200) {
       final msg = (envelope['msg'] ?? 'PopNow API error').toString();
-      throw PopNowException(msg, code: code, requestId: requestId);
+      throw PopNowException(
+        _redact(msg),
+        code: code,
+        requestId: _requestId(envelope['request_id']),
+      );
     }
     return envelope['data'];
   }
@@ -329,21 +335,36 @@ class PopNowClient {
       if (extraHeaders != null) ...extraHeaders,
     };
 
-    final request = http.Request(method, uri)..headers.addAll(headers);
+    final request = http.Request(method, uri)
+      ..followRedirects = false
+      ..headers.addAll(headers);
     if (body != null) {
       request.body = jsonEncode(body);
     }
 
-    final streamed = await _httpClient.send(request).timeout(timeout);
-    final response = await http.Response.fromStream(streamed).timeout(timeout);
+    final http.Response response;
+    try {
+      // Headers and body share a single deadline.
+      response = await _httpClient
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(timeout);
+    } on TimeoutException {
+      throw TimeoutException('PopNow request timed out', timeout);
+    } on http.ClientException catch (error) {
+      throw http.ClientException(_redact(error.message));
+    } on Exception catch (error) {
+      if (!error.toString().contains(_apiKey)) rethrow;
+      throw const PopNowException('PopNow request failed');
+    }
     final decoded = _tryDecodeJson(response.body);
 
-    if (response.statusCode >= 400) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
       String message = 'HTTP ${response.statusCode}';
       int? code;
       String? requestId;
       if (decoded is Map) {
-        requestId = decoded['request_id'] as String?;
+        requestId = _requestId(decoded['request_id']);
         final rawCode = decoded['code'];
         if (rawCode is num) {
           code = rawCode.toInt();
@@ -360,7 +381,7 @@ class PopNowClient {
         message = response.body;
       }
       throw PopNowException(
-        message,
+        _redact(message),
         statusCode: response.statusCode,
         code: code,
         requestId: requestId,
@@ -410,10 +431,35 @@ class PopNowClient {
     return List<PopNowModel>.unmodifiable(result);
   }
 
-  static String _stripTrailingSlash(String value) {
+  String _redact(String value) => value.replaceAll(_apiKey, '[REDACTED]');
+
+  String? _requestId(Object? value) => value is String ? _redact(value) : null;
+
+  static String _validateKey(String value) {
+    final key = value.trim();
+    if (key.isEmpty || key.codeUnits.any((c) => c < 33 || c > 126)) {
+      throw ArgumentError('A valid API key is required');
+    }
+    return key;
+  }
+
+  static String _normalizeBaseUrl(String value) {
     var result = value.trim();
     while (result.endsWith('/')) {
       result = result.substring(0, result.length - 1);
+    }
+    final uri = Uri.tryParse(result);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      throw ArgumentError('Invalid PopNow base URL');
+    }
+    const local = {'localhost', '127.0.0.1', '::1'};
+    if (uri.scheme != 'https' &&
+        !(uri.scheme == 'http' && local.contains(uri.host))) {
+      throw ArgumentError('Use HTTPS except for local loopback testing');
     }
     return result;
   }

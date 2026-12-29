@@ -17,3 +17,4 @@ Security updates are released for the latest minor version of `popnow`.
 
 - Never hardcode `POPNOW_API_KEY` in mobile or web client bundles shipped to end users; proxy requests through your backend when running in untrusted environments.
 - Do not log `Authorization` headers or presigned asset URLs returned by the PopNow API.
+- Use an HTTPS base URL without credentials, a query or a fragment. HTTP is reserved for local loopback testing. Authenticated requests do not follow redirects.
